@@ -1,20 +1,20 @@
 @echo off
 rem ============================================================
-rem  git_sync.bat - Dong bo tat ca nhanh local voi GitHub
+rem  git_sync.bat - Sync all local branches with GitHub
 rem
-rem    git_sync.bat          Pull nhanh co ban moi, push nhanh co commit moi
-rem    git_sync.bat check    Chi xem trang thai, khong pull / push
-rem    Them "nopause" de khong dung lai cho bam phim.
+rem    git_sync.bat          Pull branches with updates, push branches with new commits
+rem    git_sync.bat check    Show status only, no pull / push
+rem    Add "nopause" to exit without waiting for a key.
 rem
-rem  Script KHONG tu commit, KHONG push --force, KHONG xoa file.
+rem  This script NEVER commits your changes, force-pushes or deletes files.
 rem ============================================================
 setlocal EnableExtensions DisableDelayedExpansion
 
-rem --- Chay tu ban sao trong TEMP, vi pull co the ghi de chinh file nay ---
+rem --- Run from a copy in TEMP, because a pull may overwrite this file ---
 if not "%~1"=="__run" (
     copy /y "%~f0" "%TEMP%\git_sync_run.bat" >nul
     if errorlevel 1 (
-        echo [LOI] Khong tao duoc ban sao trong thu muc TEMP
+        echo [ERROR] Could not create a copy in the TEMP folder
         pause
         exit /b 1
     )
@@ -33,31 +33,31 @@ set /a PULLED=0, PUSHED=0, SAME=0, WARN=0, DIRTY=0, TRACKED=0
 
 where git >nul 2>nul
 if errorlevel 1 (
-    echo [LOI] Khong tim thay git trong PATH.
+    echo [ERROR] git was not found in PATH.
     set "WARN=1"
     goto :finish
 )
 git rev-parse --is-inside-work-tree >nul 2>nul
 if errorlevel 1 (
-    echo [LOI] Thu muc nay khong phai repo git: %CD%
+    echo [ERROR] This folder is not a git repository: %CD%
     set "WARN=1"
     goto :finish
 )
 
-rem --- Dung lai neu dang merge / rebase do dang (ke ca MERGE_HEAD rong) ---
+rem --- Stop if a merge / rebase is unfinished (even with an empty MERGE_HEAD) ---
 set "BUSY="
 for %%F in (MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply) do call :check_busy %%F
 if defined BUSY (
-    echo [LOI] Repo dang do dang: %BUSY%
-    echo       Hay hoan tat hoac huy thao tac do, vi du: git merge --abort
+    echo [ERROR] An operation is still in progress: %BUSY%
+    echo       Finish or abort it first, for example: git merge --abort
     set "WARN=1"
     goto :finish
 )
 
-echo Dang lay thong tin moi tu GitHub...
+echo Fetching from GitHub...
 git fetch origin
 if errorlevel 1 (
-    echo [LOI] Khong ket noi duoc GitHub. Chua thay doi gi.
+    echo [ERROR] Could not fetch from GitHub. Nothing was changed.
     set "WARN=1"
     goto :finish
 )
@@ -68,18 +68,18 @@ for /f "delims=" %%L in ('git status --porcelain') do set /a DIRTY+=1
 for /f "delims=" %%L in ('git status --porcelain --untracked-files^=no') do set /a TRACKED+=1
 
 echo.
-if defined CHECK echo *** CHE DO CHI XEM: khong pull, khong push ***
-echo Nhanh dang mo: %CUR%
+if defined CHECK echo *** CHECK ONLY: nothing will be pulled or pushed ***
+echo Current branch: %CUR%
 echo ------------------------------------------------------------
 for /f "delims=" %%B in ('git for-each-ref "--format=%%(refname:lstrip=2)" refs/heads') do call :sync "%%B"
 echo ------------------------------------------------------------
-echo Da pull: %PULLED%   Da push: %PUSHED%   Khong doi: %SAME%   Can xem lai: %WARN%
+echo Pulled: %PULLED%   Pushed: %PUSHED%   Up to date: %SAME%   Needs attention: %WARN%
 
 if %DIRTY% GTR 0 (
     echo.
-    echo [CHU Y] Nhanh %CUR% co %DIRTY% muc CHUA COMMIT nen chua duoc push:
+    echo [NOTE] Branch %CUR% has %DIRTY% UNCOMMITTED changes, not pushed:
     git status --short
-    echo Muon push thi commit truoc, roi chay lai file nay.
+    echo To push them, commit first, then run this script again.
 )
 
 :finish
@@ -102,19 +102,19 @@ set "UP="
 for /f "delims=" %%U in ('git for-each-ref "--format=%%(upstream)" "refs/heads/%BR%"') do set "UP=%%U"
 
 if not defined UP (
-    echo [BO QUA]  %BR%: chua co tren GitHub. Dua len: git push -u origin %BR%
+    echo [SKIP]    %BR%: not on GitHub yet. To publish it: git push -u origin %BR%
     set /a WARN+=1
     exit /b 0
 )
 set "RB=%UP:refs/remotes/origin/=%"
 if "%RB%"=="%UP%" (
-    echo [BO QUA]  %BR%: khong theo doi nhanh nao cua origin
+    echo [SKIP]    %BR%: does not track a branch on origin
     set /a WARN+=1
     exit /b 0
 )
 git show-ref --verify --quiet "%UP%"
 if errorlevel 1 (
-    echo [BO QUA]  %BR%: nhanh tren GitHub khong con ton tai
+    echo [SKIP]    %BR%: its GitHub branch no longer exists
     set /a WARN+=1
     exit /b 0
 )
@@ -126,7 +126,7 @@ for /f "tokens=1,2" %%X in ('git rev-list --left-right --count "%UP%...refs/head
     set "AHEAD=%%Y"
 )
 if not defined AHEAD (
-    echo [LOI]     %BR%: khong so sanh duoc voi GitHub
+    echo [ERROR]   %BR%: could not be compared with GitHub
     set /a WARN+=1
     exit /b 0
 )
@@ -137,7 +137,7 @@ if "%BEHIND%/%AHEAD%"=="0/0" (
     exit /b 0
 )
 if defined CHECK (
-    echo [CO MOI]  %BR%: can pull %BEHIND% commit, can push %AHEAD% commit
+    echo [NEW]     %BR%: to pull: %BEHIND%, to push: %AHEAD%
     exit /b 0
 )
 if "%BEHIND%"=="0" goto :push
@@ -146,14 +146,14 @@ goto :diverged
 
 
 :pull
-echo [PULL]    %BR%: %BEHIND% commit moi
+echo [PULL]    %BR%: %BEHIND% new commit(s)
 if "%BR%"=="%CUR%" (
     git merge --ff-only --quiet "%UP%"
 ) else (
     git fetch --quiet . "%UP%:refs/heads/%BR%"
 )
 if errorlevel 1 (
-    echo [LOI]     %BR%: khong pull duoc, xem thong bao o tren. File cua ban khong bi thay doi.
+    echo [ERROR]   %BR%: pull failed, see the message above. Your files were not changed.
     set /a WARN+=1
     exit /b 0
 )
@@ -162,10 +162,10 @@ exit /b 0
 
 
 :push
-echo [PUSH]    %BR%: %AHEAD% commit moi
+echo [PUSH]    %BR%: %AHEAD% new commit(s)
 git push --quiet origin "refs/heads/%BR%:refs/heads/%RB%"
 if errorlevel 1 (
-    echo [LOI]     %BR%: push that bai, xem thong bao o tren.
+    echo [ERROR]   %BR%: push failed, see the message above.
     set /a WARN+=1
     exit /b 0
 )
@@ -173,24 +173,24 @@ set /a PUSHED+=1
 exit /b 0
 
 
-rem --- Ca hai ben deu co commit moi: phai merge truoc khi push ---
+rem --- Both sides have new commits: merge before pushing ---
 :diverged
 if not "%BR%"=="%CUR%" (
-    echo [CAN XEM] %BR%: ca hai ben deu co commit moi, can merge.
-    echo           Chay: git switch %BR%   roi chay lai file nay.
+    echo [REVIEW]  %BR%: both sides have new commits, a merge is needed.
+    echo           Run: git switch %BR%   then run this script again.
     set /a WARN+=1
     exit /b 0
 )
 if %TRACKED% GTR 0 (
-    echo [CAN XEM] %BR%: can merge nhung con thay doi chua commit. Hay commit roi chay lai.
+    echo [REVIEW]  %BR%: a merge is needed but you have uncommitted changes. Commit, then run again.
     set /a WARN+=1
     exit /b 0
 )
-echo [MERGE]   %BR%: GitHub co %BEHIND% commit moi, local co %AHEAD% commit moi
+echo [MERGE]   %BR%: %BEHIND% new on GitHub, %AHEAD% new locally
 git merge --no-edit --quiet "%UP%"
 if errorlevel 1 (
     git merge --abort >nul 2>nul
-    echo [CONFLICT] %BR%: khong tu merge duoc, da tra ve trang thai cu. Can merge bang tay.
+    echo [CONFLICT] %BR%: could not merge automatically, previous state restored. Merge it manually.
     set /a WARN+=1
     exit /b 0
 )

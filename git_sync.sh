@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ============================================================
-#  git_sync.sh - Dong bo tat ca nhanh local voi GitHub
-#  (ban cho Git Bash / Linux / macOS, giong git_sync.bat)
+#  git_sync.sh - Sync all local branches with GitHub
+#  (for Git Bash / Linux / macOS, same as git_sync.bat)
 #
-#    ./git_sync.sh          Pull nhanh co ban moi, push nhanh co commit moi
-#    ./git_sync.sh check    Chi xem trang thai, khong pull / push
-#    Them "nopause" de khong dung lai cho bam phim (Windows).
+#    ./git_sync.sh          Pull branches with updates, push branches with new commits
+#    ./git_sync.sh check    Show status only, no pull / push
+#    Add "nopause" to exit without waiting for a key (Windows).
 #
-#  Script KHONG tu commit, KHONG push --force, KHONG xoa file.
+#  This script NEVER commits your changes, force-pushes or deletes files.
 # ============================================================
 
 check=""
@@ -21,11 +21,11 @@ warn=0
 
 finish() {
     echo
-    # Tren Windows cua so se tu dong khi nhap dup, nen dung lai cho xem
+    # On Windows a double-clicked window closes by itself, so wait for a key
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*)
             if [ -z "$nopause" ] && [ -t 0 ]; then
-                read -r -n 1 -p "Bam phim bat ky de dong..." _
+                read -r -n 1 -p "Press any key to close..." _
                 echo
             fi
             ;;
@@ -35,24 +35,24 @@ finish() {
 }
 
 stop() {
-    echo "[LOI] $1"
+    echo "[ERROR] $1"
     [ -n "$2" ] && echo "      $2"
     warn=1
     finish
 }
 
-push_branch() {   # $1 nhanh local, $2 nhanh tren GitHub, $3 so commit
-    echo "[PUSH]    $1: $3 commit moi"
+push_branch() {   # $1 local branch, $2 GitHub branch, $3 commit count
+    echo "[PUSH]    $1: $3 new commit(s)"
     if git push --quiet origin "refs/heads/$1:refs/heads/$2"; then
         pushed=$((pushed + 1))
     else
-        echo "[LOI]     $1: push that bai, xem thong bao o tren."
+        echo "[ERROR]   $1: push failed, see the message above."
         warn=$((warn + 1))
     fi
 }
 
-pull_branch() {   # $1 nhanh local, $2 ref tren GitHub, $3 so commit
-    echo "[PULL]    $1: $3 commit moi"
+pull_branch() {   # $1 local branch, $2 GitHub ref, $3 commit count
+    echo "[PULL]    $1: $3 new commit(s)"
     if [ "$1" = "$cur" ]; then
         git merge --ff-only --quiet "$2"
     else
@@ -61,35 +61,35 @@ pull_branch() {   # $1 nhanh local, $2 ref tren GitHub, $3 so commit
     if [ $? -eq 0 ]; then
         pulled=$((pulled + 1))
     else
-        echo "[LOI]     $1: khong pull duoc, xem thong bao o tren. File cua ban khong bi thay doi."
+        echo "[ERROR]   $1: pull failed, see the message above. Your files were not changed."
         warn=$((warn + 1))
     fi
 }
 
-sync_branch() {   # $1 nhanh local
+sync_branch() {   # $1 local branch
     local br="$1" up rb counts behind ahead
     up="$(git for-each-ref --format='%(upstream)' "refs/heads/$br")"
 
     if [ -z "$up" ]; then
-        echo "[BO QUA]  $br: chua co tren GitHub. Dua len: git push -u origin $br"
+        echo "[SKIP]    $br: not on GitHub yet. To publish it: git push -u origin $br"
         warn=$((warn + 1))
         return
     fi
     rb="${up#refs/remotes/origin/}"
     if [ "$rb" = "$up" ]; then
-        echo "[BO QUA]  $br: khong theo doi nhanh nao cua origin"
+        echo "[SKIP]    $br: does not track a branch on origin"
         warn=$((warn + 1))
         return
     fi
     if ! git show-ref --verify --quiet "$up"; then
-        echo "[BO QUA]  $br: nhanh tren GitHub khong con ton tai"
+        echo "[SKIP]    $br: its GitHub branch no longer exists"
         warn=$((warn + 1))
         return
     fi
 
     counts="$(git rev-list --left-right --count "$up...refs/heads/$br")"
     if [ -z "$counts" ]; then
-        echo "[LOI]     $br: khong so sanh duoc voi GitHub"
+        echo "[ERROR]   $br: could not be compared with GitHub"
         warn=$((warn + 1))
         return
     fi
@@ -101,7 +101,7 @@ sync_branch() {   # $1 nhanh local
         return
     fi
     if [ -n "$check" ]; then
-        echo "[CO MOI]  $br: can pull $behind commit, can push $ahead commit"
+        echo "[NEW]     $br: to pull: $behind, to push: $ahead"
         return
     fi
     if [ "$behind" -eq 0 ]; then
@@ -113,22 +113,22 @@ sync_branch() {   # $1 nhanh local
         return
     fi
 
-    # Ca hai ben deu co commit moi: phai merge truoc khi push
+    # Both sides have new commits: merge before pushing
     if [ "$br" != "$cur" ]; then
-        echo "[CAN XEM] $br: ca hai ben deu co commit moi, can merge."
-        echo "          Chay: git switch $br   roi chay lai file nay."
+        echo "[REVIEW]  $br: both sides have new commits, a merge is needed."
+        echo "          Run: git switch $br   then run this script again."
         warn=$((warn + 1))
         return
     fi
     if [ "$tracked" -gt 0 ]; then
-        echo "[CAN XEM] $br: can merge nhung con thay doi chua commit. Hay commit roi chay lai."
+        echo "[REVIEW]  $br: a merge is needed but you have uncommitted changes. Commit, then run again."
         warn=$((warn + 1))
         return
     fi
-    echo "[MERGE]   $br: GitHub co $behind commit moi, local co $ahead commit moi"
+    echo "[MERGE]   $br: $behind new on GitHub, $ahead new locally"
     if ! git merge --no-edit --quiet "$up"; then
         git merge --abort >/dev/null 2>&1
-        echo "[CONFLICT] $br: khong tu merge duoc, da tra ve trang thai cu. Can merge bang tay."
+        echo "[CONFLICT] $br: could not merge automatically, previous state restored. Merge it manually."
         warn=$((warn + 1))
         return
     fi
@@ -145,42 +145,42 @@ main() {
         esac
     done
 
-    cd "$(dirname "$0")" || stop "Khong mo duoc thu muc chua script."
-    command -v git >/dev/null 2>&1 || stop "Khong tim thay git trong PATH."
-    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || stop "Thu muc nay khong phai repo git: $PWD"
+    cd "$(dirname "$0")" || stop "Could not open the script folder."
+    command -v git >/dev/null 2>&1 || stop "git was not found in PATH."
+    git rev-parse --is-inside-work-tree >/dev/null 2>&1 || stop "This folder is not a git repository: $PWD"
 
-    # Dung lai neu dang merge / rebase do dang (ke ca MERGE_HEAD rong)
+    # Stop if a merge / rebase is unfinished (even with an empty MERGE_HEAD)
     for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
         if [ -e "$(git rev-parse --git-path "$f")" ]; then
-            stop "Repo dang do dang: $f" "Hay hoan tat hoac huy thao tac do, vi du: git merge --abort"
+            stop "An operation is still in progress: $f" "Finish or abort it first, for example: git merge --abort"
         fi
     done
 
-    echo "Dang lay thong tin moi tu GitHub..."
-    git fetch origin || stop "Khong ket noi duoc GitHub. Chua thay doi gi."
+    echo "Fetching from GitHub..."
+    git fetch origin || stop "Could not fetch from GitHub. Nothing was changed."
 
     cur="$(git symbolic-ref --quiet --short HEAD)"
     dirty="$(git status --porcelain | wc -l | tr -d ' ')"
     tracked="$(git status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
 
     echo
-    [ -n "$check" ] && echo "*** CHE DO CHI XEM: khong pull, khong push ***"
-    echo "Nhanh dang mo: $cur"
+    [ -n "$check" ] && echo "*** CHECK ONLY: nothing will be pulled or pushed ***"
+    echo "Current branch: $cur"
     echo "------------------------------------------------------------"
     for br in $(git for-each-ref --format='%(refname:lstrip=2)' refs/heads); do
         sync_branch "$br"
     done
     echo "------------------------------------------------------------"
-    echo "Da pull: $pulled   Da push: $pushed   Khong doi: $same   Can xem lai: $warn"
+    echo "Pulled: $pulled   Pushed: $pushed   Up to date: $same   Needs attention: $warn"
 
     if [ "$dirty" -gt 0 ]; then
         echo
-        echo "[CHU Y] Nhanh $cur co $dirty muc CHUA COMMIT nen chua duoc push:"
+        echo "[NOTE] Branch $cur has $dirty UNCOMMITTED changes, not pushed:"
         git status --short
-        echo "Muon push thi commit truoc, roi chay lai file nay."
+        echo "To push them, commit first, then run this script again."
     fi
     finish
 }
 
-# Bash doc het cac ham truoc khi chay, nen pull co ghi de file nay cung khong sao.
+# Bash reads all functions before running, so a pull may safely overwrite this file.
 main "$@"; exit $?
